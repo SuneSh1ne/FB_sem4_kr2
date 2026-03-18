@@ -9,6 +9,8 @@ import Register from './components/Auth/Register';
 import ProductList from './components/Products/ProductList';
 import ProductDetails from './components/Products/ProductDetails';
 import ProductForm from './components/Products/ProductForm';
+import UserList from './components/Users/UserList';
+import UserForm from './components/Users/UserForm';
 import './App.css';
 
 function App() {
@@ -23,20 +25,11 @@ function App() {
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
               
-              {/* Защищенные маршруты */}
               <Route 
                 path="/products" 
                 element={
                   <PrivateRoute>
                     <ProductList />
-                  </PrivateRoute>
-                } 
-              />
-              <Route 
-                path="/products/new" 
-                element={
-                  <PrivateRoute>
-                    <ProductForm />
                   </PrivateRoute>
                 } 
               />
@@ -49,10 +42,35 @@ function App() {
                 } 
               />
               <Route 
+                path="/products/new" 
+                element={
+                  <PrivateRoute allowedRoles={['seller', 'admin']}>
+                    <ProductForm />
+                  </PrivateRoute>
+                } 
+              />
+              <Route 
                 path="/products/edit/:id" 
                 element={
-                  <PrivateRoute>
+                  <PrivateRoute allowedRoles={['seller', 'admin']}>
                     <ProductForm />
+                  </PrivateRoute>
+                } 
+              />
+              
+              <Route 
+                path="/users" 
+                element={
+                  <PrivateRoute allowedRoles={['admin']}>
+                    <UserList />
+                  </PrivateRoute>
+                } 
+              />
+              <Route 
+                path="/users/edit/:id" 
+                element={
+                  <PrivateRoute allowedRoles={['admin']}>
+                    <UserForm />
                   </PrivateRoute>
                 } 
               />

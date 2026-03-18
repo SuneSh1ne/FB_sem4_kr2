@@ -6,6 +6,9 @@ const cors = require('cors');
 const swaggerJsdoc = require('swagger-jsdoc');
 const swaggerUi = require('swagger-ui-express');
 
+const authMiddleware = require('./middleware/auth');
+const { ROLES, roleMiddleware, canManageUserMiddleware } = require('./middleware/roles');
+
 const app = express();
 const port = 3001;
 
@@ -18,22 +21,14 @@ const swaggerOptions = {
   definition: {
     openapi: '3.0.0',
     info: {
-      title: 'API для управления товарами',
+      title: 'API с RBAC',
       version: '1.0.0',
-      description: 'Полная документация API с JWT аутентификацией',
-      contact: {
-        name: 'Поддержка',
-        email: 'support@example.com'
-      }
+      description: 'Управление доступом на основе ролей',
     },
     servers: [
       {
         url: `http://localhost:${port}`,
         description: 'Локальный сервер',
-      },
-      {
-        url: `http://localhost:${port}/api`,
-        description: 'API endpoint',
       }
     ],
     components: {
@@ -42,53 +37,9 @@ const swaggerOptions = {
           type: 'http',
           scheme: 'bearer',
           bearerFormat: 'JWT',
-          description: 'Введите JWT токен в формате: Bearer <token>'
         },
       },
-      schemas: {
-        User: {
-          type: 'object',
-          properties: {
-            id: { type: 'string', example: 'abc123' },
-            email: { type: 'string', example: 'user@example.com' },
-            first_name: { type: 'string', example: 'Иван' },
-            last_name: { type: 'string', example: 'Иванов' },
-            createdAt: { type: 'string', format: 'date-time' }
-          }
-        },
-        Product: {
-          type: 'object',
-          required: ['title', 'category', 'description', 'price'],
-          properties: {
-            id: { type: 'string', example: 'prod123' },
-            title: { type: 'string', example: 'Ноутбук' },
-            category: { type: 'string', example: 'Электроника' },
-            description: { type: 'string', example: 'Игровой ноутбук' },
-            price: { type: 'number', example: 1500 },
-            createdAt: { type: 'string', format: 'date-time' },
-            updatedAt: { type: 'string', format: 'date-time' }
-          }
-        },
-        AuthResponse: {
-          type: 'object',
-          properties: {
-            accessToken: { type: 'string' },
-            refreshToken: { type: 'string' },
-            user: { $ref: '#/components/schemas/User' }
-          }
-        },
-        Error: {
-          type: 'object',
-          properties: {
-            error: { type: 'string' }
-          }
-        }
-      }
     },
-    tags: [
-      { name: 'Auth', description: 'Аутентификация' },
-      { name: 'Products', description: 'Управление товарами' }
-    ]
   },
   apis: ['./app.js'],
 };
@@ -102,74 +53,57 @@ app.use(cors({
 
 app.use(express.json());
 
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(specs, {
-  explorer: true,
-  customCss: '.swagger-ui .topbar { display: none }',
-  customSiteTitle: "API Документация - ShopManager"
-}));
-
-app.get('/', (req, res) => {
-  res.send(`
-    <html>
-      <head>
-        <title>ShopManager API</title>
-        <style>
-          body {
-            font-family: Arial, sans-serif;
-            max-width: 800px;
-            margin: 50px auto;
-            padding: 20px;
-            background: #f5f5f5;
-          }
-          h1 { color: #333; }
-          .card {
-            background: white;
-            padding: 20px;
-            border-radius: 8px;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
-            margin: 20px 0;
-          }
-          a {
-            display: inline-block;
-            padding: 10px 20px;
-            background: #1e293b;
-            color: white;
-            text-decoration: none;
-            border-radius: 4px;
-            margin-right: 10px;
-          }
-          a:hover { background: #0f172a; }
-        </style>
-      </head>
-      <body>
-        <h1>🚀 ShopManager API</h1>
-        <div class="card">
-          <h2>Документация</h2>
-          <p>Интерактивная документация Swagger UI:</p>
-          <a href="/api-docs">📚 Открыть Swagger UI</a>
-        </div>
-        <div class="card">
-          <h2>API Endpoints</h2>
-          <ul>
-            <li><strong>POST</strong> /api/auth/register - Регистрация</li>
-            <li><strong>POST</strong> /api/auth/login - Вход</li>
-            <li><strong>POST</strong> /api/auth/refresh - Обновление токенов</li>
-            <li><strong>GET</strong> /api/auth/me - Текущий пользователь</li>
-            <li><strong>GET</strong> /api/products - Список товаров</li>
-            <li><strong>POST</strong> /api/products - Создать товар</li>
-            <li><strong>GET</strong> /api/products/:id - Товар по ID</li>
-            <li><strong>PUT</strong> /api/products/:id - Обновить товар</li>
-            <li><strong>DELETE</strong> /api/products/:id - Удалить товар</li>
-          </ul>
-        </div>
-      </body>
-    </html>
-  `);
-});
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(specs));
 
 const users = [];
 const products = [];
 const refreshTokens = new Set();
+
+async function initTestUsers() {
+  const hashedPasswordAdmin = await bcrypt.hash('admin123', 10);
+  const hashedPasswordSeller = await bcrypt.hash('seller123', 10);
+  const hashedPasswordUser = await bcrypt.hash('user123', 10);
+
+  users.push({
+    id: nanoid(),
+    email: 'admin@example.com',
+    first_name: 'Admin',
+    last_name: 'Adminov',
+    hashedPassword: hashedPasswordAdmin,
+    role: ROLES.ADMIN,
+    createdAt: new Date().toISOString(),
+    isBlocked: false
+  });
+
+  users.push({
+    id: nanoid(),
+    email: 'seller@example.com',
+    first_name: 'Seller',
+    last_name: 'Sellers',
+    hashedPassword: hashedPasswordSeller,
+    role: ROLES.SELLER,
+    createdAt: new Date().toISOString(),
+    isBlocked: false
+  });
+
+  users.push({
+    id: nanoid(),
+    email: 'user@example.com',
+    first_name: 'User',
+    last_name: 'Users',
+    hashedPassword: hashedPasswordUser,
+    role: ROLES.USER,
+    createdAt: new Date().toISOString(),
+    isBlocked: false
+  });
+
+  console.log('Тестовые пользователи созданы:');
+  console.log('admin@example.com / admin123');
+  console.log('seller@example.com / seller123');
+  console.log('user@example.com / user123');
+}
+
+initTestUsers();
 
 async function hashPassword(password) {
   const rounds = 10;
@@ -181,11 +115,11 @@ async function verifyPassword(password, hashedPassword) {
 }
 
 function findUserByEmail(email) {
-  return users.find(user => user.email === email);
+  return users.find(user => user.email === email && !user.isBlocked);
 }
 
 function findUserById(id) {
-  return users.find(user => user.id === id);
+  return users.find(user => user.id === id && !user.isBlocked);
 }
 
 function generateAccessToken(user) {
@@ -195,6 +129,7 @@ function generateAccessToken(user) {
       email: user.email,
       first_name: user.first_name,
       last_name: user.last_name,
+      role: user.role
     },
     JWT_ACCESS_SECRET,
     { expiresIn: ACCESS_EXPIRES_IN }
@@ -210,31 +145,6 @@ function generateRefreshToken(user) {
     JWT_REFRESH_SECRET,
     { expiresIn: REFRESH_EXPIRES_IN }
   );
-}
-
-function authMiddleware(req, res, next) {
-  const authHeader = req.headers.authorization;
-  
-  if (!authHeader) {
-    return res.status(401).json({ error: 'Отсутствует заголовок Authorization' });
-  }
-  
-  const [scheme, token] = authHeader.split(' ');
-  
-  if (scheme !== 'Bearer' || !token) {
-    return res.status(401).json({ error: 'Неверный формат токена' });
-  }
-  
-  try {
-    const payload = jwt.verify(token, JWT_ACCESS_SECRET);
-    req.user = payload;
-    next();
-  } catch (err) {
-    if (err.name === 'TokenExpiredError') {
-      return res.status(401).json({ error: 'Токен истек' });
-    }
-    return res.status(401).json({ error: 'Невалидный токен' });
-  }
 }
 
 /**
@@ -257,32 +167,17 @@ function authMiddleware(req, res, next) {
  *             properties:
  *               email:
  *                 type: string
- *                 format: email
- *                 example: user@example.com
  *               first_name:
  *                 type: string
- *                 example: Иван
  *               last_name:
  *                 type: string
- *                 example: Иванов
  *               password:
  *                 type: string
- *                 format: password
- *                 minLength: 6
- *                 example: qwerty123
  *     responses:
  *       201:
  *         description: Пользователь успешно создан
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/User'
  *       400:
- *         description: Неверные данные или пользователь уже существует
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Error'
+ *         description: Неверные данные
  */
 app.post('/api/auth/register', async (req, res) => {
   const { email, first_name, last_name, password } = req.body;
@@ -307,7 +202,9 @@ app.post('/api/auth/register', async (req, res) => {
     first_name,
     last_name,
     hashedPassword,
+    role: ROLES.USER,
     createdAt: new Date().toISOString(),
+    isBlocked: false
   };
 
   users.push(newUser);
@@ -334,25 +231,13 @@ app.post('/api/auth/register', async (req, res) => {
  *             properties:
  *               email:
  *                 type: string
- *                 format: email
- *                 example: user@example.com
  *               password:
  *                 type: string
- *                 format: password
- *                 example: qwerty123
  *     responses:
  *       200:
  *         description: Успешный вход
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/AuthResponse'
  *       401:
  *         description: Неверные учетные данные
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Error'
  */
 app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body;
@@ -402,25 +287,11 @@ app.post('/api/auth/login', async (req, res) => {
  *             properties:
  *               refreshToken:
  *                 type: string
- *                 description: Действительный refresh токен
  *     responses:
  *       200:
  *         description: Новая пара токенов
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 accessToken:
- *                   type: string
- *                 refreshToken:
- *                   type: string
  *       401:
  *         description: Невалидный refresh токен
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Error'
  */
 app.post('/api/auth/refresh', (req, res) => {
   const { refreshToken } = req.body;
@@ -474,16 +345,8 @@ app.post('/api/auth/refresh', (req, res) => {
  *     responses:
  *       200:
  *         description: Информация о пользователе
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/User'
  *       401:
  *         description: Не авторизован
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Error'
  */
 app.get('/api/auth/me', authMiddleware, (req, res) => {
   const userId = req.user.sub;
@@ -499,19 +362,184 @@ app.get('/api/auth/me', authMiddleware, (req, res) => {
 
 /**
  * @swagger
+ * /api/users:
+ *   get:
+ *     summary: Получить список всех пользователей (только для администратора)
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Список пользователей
+ *       403:
+ *         description: Доступ запрещен
+ */
+app.get('/api/users', 
+  authMiddleware, 
+  roleMiddleware([ROLES.ADMIN]), 
+  (req, res) => {
+    const usersWithoutPasswords = users.map(({ hashedPassword, ...user }) => user);
+    res.status(200).json(usersWithoutPasswords);
+});
+
+/**
+ * @swagger
+ * /api/users/{id}:
+ *   get:
+ *     summary: Получить пользователя по ID (только для администратора)
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Информация о пользователе
+ *       403:
+ *         description: Доступ запрещен
+ *       404:
+ *         description: Пользователь не найден
+ */
+app.get('/api/users/:id', 
+  authMiddleware, 
+  roleMiddleware([ROLES.ADMIN]), 
+  (req, res) => {
+    const user = users.find(u => u.id === req.params.id);
+    
+    if (!user) {
+      return res.status(404).json({ error: 'Пользователь не найден' });
+    }
+    
+    const { hashedPassword, ...userWithoutPassword } = user;
+    res.status(200).json(userWithoutPassword);
+});
+
+/**
+ * @swagger
+ * /api/users/{id}:
+ *   put:
+ *     summary: Обновить информацию пользователя (только для администратора)
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               first_name:
+ *                 type: string
+ *               last_name:
+ *                 type: string
+ *               email:
+ *                 type: string
+ *               role:
+ *                 type: string
+ *                 enum: [user, seller, admin]
+ *     responses:
+ *       200:
+ *         description: Пользователь обновлен
+ *       403:
+ *         description: Доступ запрещен
+ *       404:
+ *         description: Пользователь не найден
+ */
+app.put('/api/users/:id', 
+  authMiddleware, 
+  roleMiddleware([ROLES.ADMIN]), 
+  async (req, res) => {
+    const userIndex = users.findIndex(u => u.id === req.params.id);
+    
+    if (userIndex === -1) {
+      return res.status(404).json({ error: 'Пользователь не найден' });
+    }
+
+    const { first_name, last_name, email, role } = req.body;
+
+    if (first_name) users[userIndex].first_name = first_name;
+    if (last_name) users[userIndex].last_name = last_name;
+    if (email) {
+      const existingUser = users.find(u => u.email === email && u.id !== req.params.id);
+      if (existingUser) {
+        return res.status(400).json({ error: 'Email уже используется' });
+      }
+      users[userIndex].email = email;
+    }
+    if (role && Object.values(ROLES).includes(role)) {
+      users[userIndex].role = role;
+    }
+
+    users[userIndex].updatedAt = new Date().toISOString();
+
+    const { hashedPassword, ...userWithoutPassword } = users[userIndex];
+    res.status(200).json(userWithoutPassword);
+});
+
+/**
+ * @swagger
+ * /api/users/{id}:
+ *   delete:
+ *     summary: Заблокировать пользователя (только для администратора)
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       204:
+ *         description: Пользователь заблокирован
+ *       403:
+ *         description: Доступ запрещен
+ *       404:
+ *         description: Пользователь не найден
+ */
+app.delete('/api/users/:id', 
+  authMiddleware, 
+  roleMiddleware([ROLES.ADMIN]), 
+  (req, res) => {
+    const userIndex = users.findIndex(u => u.id === req.params.id);
+    
+    if (userIndex === -1) {
+      return res.status(404).json({ error: 'Пользователь не найден' });
+    }
+
+    // Нельзя заблокировать самого себя
+    if (users[userIndex].id === req.user.sub) {
+      return res.status(400).json({ error: 'Нельзя заблокировать самого себя' });
+    }
+
+    // Вместо удаления помечаем как заблокированного
+    users[userIndex].isBlocked = true;
+    users[userIndex].blockedAt = new Date().toISOString();
+    
+    res.status(204).send();
+});
+
+/**
+ * @swagger
  * /api/products:
  *   get:
- *     summary: Получить список всех товаров
+ *     summary: Получить список всех товаров (доступно всем)
  *     tags: [Products]
  *     responses:
  *       200:
  *         description: Список товаров
- *         content:
- *           application/json:
- *             schema:
- *               type: array
- *               items:
- *                 $ref: '#/components/schemas/Product'
  */
 app.get('/api/products', (req, res) => {
   const publicProducts = products.map(({ createdBy, ...product }) => product);
@@ -522,7 +550,7 @@ app.get('/api/products', (req, res) => {
  * @swagger
  * /api/products:
  *   post:
- *     summary: Создать новый товар
+ *     summary: Создать новый товар (только для продавца и администратора)
  *     tags: [Products]
  *     security:
  *       - bearerAuth: []
@@ -531,72 +559,74 @@ app.get('/api/products', (req, res) => {
  *       content:
  *         application/json:
  *           schema:
- *             $ref: '#/components/schemas/Product'
+ *             type: object
+ *             required:
+ *               - title
+ *               - category
+ *               - description
+ *               - price
+ *             properties:
+ *               title:
+ *                 type: string
+ *               category:
+ *                 type: string
+ *               description:
+ *                 type: string
+ *               price:
+ *                 type: number
  *     responses:
  *       201:
  *         description: Товар создан
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Product'
- *       400:
- *         description: Не все поля заполнены
- *       401:
- *         description: Не авторизован
+ *       403:
+ *         description: Доступ запрещен
  */
-app.post('/api/products', authMiddleware, (req, res) => {
-  const { title, category, description, price } = req.body;
+app.post('/api/products', 
+  authMiddleware, 
+  roleMiddleware([ROLES.SELLER, ROLES.ADMIN]), 
+  (req, res) => {
+    const { title, category, description, price } = req.body;
 
-  if (!title || !category || !description || price === undefined) {
-    return res.status(400).json({ error: 'Все поля обязательны' });
-  }
+    if (!title || !category || !description || price === undefined) {
+      return res.status(400).json({ error: 'Все поля обязательны' });
+    }
 
-  if (typeof price !== 'number' || price <= 0) {
-    return res.status(400).json({ error: 'Цена должна быть положительным числом' });
-  }
+    if (typeof price !== 'number' || price <= 0) {
+      return res.status(400).json({ error: 'Цена должна быть положительным числом' });
+    }
 
-  const newProduct = {
-    id: nanoid(),
-    title,
-    category,
-    description,
-    price: Number(price),
-    createdBy: req.user.sub,
-    createdAt: new Date().toISOString(),
-  };
+    const newProduct = {
+      id: nanoid(),
+      title,
+      category,
+      description,
+      price: Number(price),
+      createdBy: req.user.sub,
+      createdAt: new Date().toISOString(),
+    };
 
-  products.push(newProduct);
-  res.status(201).json(newProduct);
+    products.push(newProduct);
+    res.status(201).json(newProduct);
 });
 
 /**
  * @swagger
  * /api/products/{id}:
  *   get:
- *     summary: Получить товар по ID
+ *     summary: Получить товар по ID (доступно всем)
  *     tags: [Products]
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: id
  *         required: true
  *         schema:
  *           type: string
- *         description: ID товара
  *     responses:
  *       200:
  *         description: Товар найден
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Product'
- *       401:
- *         description: Не авторизован
  *       404:
  *         description: Товар не найден
  */
-app.get('/api/products/:id', authMiddleware, (req, res) => {
+app.get('/api/products/:id', (req, res) => {
   const product = products.find(p => p.id === req.params.id);
   if (!product) {
     return res.status(404).json({ error: 'Товар не найден' });
@@ -608,7 +638,7 @@ app.get('/api/products/:id', authMiddleware, (req, res) => {
  * @swagger
  * /api/products/{id}:
  *   put:
- *     summary: Обновить товар по ID
+ *     summary: Обновить товар по ID (только для продавца и администратора)
  *     tags: [Products]
  *     security:
  *       - bearerAuth: []
@@ -636,48 +666,45 @@ app.get('/api/products/:id', authMiddleware, (req, res) => {
  *     responses:
  *       200:
  *         description: Товар обновлён
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Product'
- *       401:
- *         description: Не авторизован
  *       403:
- *         description: Нет прав
+ *         description: Доступ запрещен
  *       404:
  *         description: Товар не найден
  */
-app.put('/api/products/:id', authMiddleware, (req, res) => {
-  const product = products.find(p => p.id === req.params.id);
-  if (!product) {
-    return res.status(404).json({ error: 'Товар не найден' });
-  }
-
-  if (product.createdBy !== req.user.sub) {
-    return res.status(403).json({ error: 'Нет прав на редактирование этого товара' });
-  }
-
-  const { title, category, description, price } = req.body;
-
-  if (title) product.title = title;
-  if (category) product.category = category;
-  if (description) product.description = description;
-  if (price !== undefined) {
-    if (typeof price !== 'number' || price <= 0) {
-      return res.status(400).json({ error: 'Цена должна быть положительным числом' });
+app.put('/api/products/:id', 
+  authMiddleware, 
+  roleMiddleware([ROLES.SELLER, ROLES.ADMIN]), 
+  (req, res) => {
+    const product = products.find(p => p.id === req.params.id);
+    if (!product) {
+      return res.status(404).json({ error: 'Товар не найден' });
     }
-    product.price = Number(price);
-  }
 
-  product.updatedAt = new Date().toISOString();
-  res.status(200).json(product);
+    if (req.user.role === ROLES.SELLER && product.createdBy !== req.user.sub) {
+      return res.status(403).json({ error: 'Нет прав на редактирование этого товара' });
+    }
+
+    const { title, category, description, price } = req.body;
+
+    if (title) product.title = title;
+    if (category) product.category = category;
+    if (description) product.description = description;
+    if (price !== undefined) {
+      if (typeof price !== 'number' || price <= 0) {
+        return res.status(400).json({ error: 'Цена должна быть положительным числом' });
+      }
+      product.price = Number(price);
+    }
+
+    product.updatedAt = new Date().toISOString();
+    res.status(200).json(product);
 });
 
 /**
  * @swagger
  * /api/products/{id}:
  *   delete:
- *     summary: Удалить товар по ID
+ *     summary: Удалить товар по ID (только для администратора)
  *     tags: [Products]
  *     security:
  *       - bearerAuth: []
@@ -690,25 +717,22 @@ app.put('/api/products/:id', authMiddleware, (req, res) => {
  *     responses:
  *       204:
  *         description: Товар удалён
- *       401:
- *         description: Не авторизован
  *       403:
- *         description: Нет прав
+ *         description: Доступ запрещен
  *       404:
  *         description: Товар не найден
  */
-app.delete('/api/products/:id', authMiddleware, (req, res) => {
-  const index = products.findIndex(p => p.id === req.params.id);
-  if (index === -1) {
-    return res.status(404).json({ error: 'Товар не найден' });
-  }
+app.delete('/api/products/:id', 
+  authMiddleware, 
+  roleMiddleware([ROLES.ADMIN]), 
+  (req, res) => {
+    const index = products.findIndex(p => p.id === req.params.id);
+    if (index === -1) {
+      return res.status(404).json({ error: 'Товар не найден' });
+    }
 
-  if (products[index].createdBy !== req.user.sub) {
-    return res.status(403).json({ error: 'Нет прав на удаление этого товара' });
-  }
-
-  products.splice(index, 1);
-  res.status(204).send();
+    products.splice(index, 1);
+    res.status(204).send();
 });
 
 setInterval(() => {
@@ -723,5 +747,5 @@ setInterval(() => {
 
 app.listen(port, () => {
   console.log(`🚀 Сервер запущен на http://localhost:${port}`);
-  console.log(`📚 Swagger UI доступен по адресу http://localhost:${port}/api-docs`);
+  console.log(`📚 Swagger UI: http://localhost:${port}/api-docs`);
 });

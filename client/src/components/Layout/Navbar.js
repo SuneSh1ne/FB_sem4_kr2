@@ -4,12 +4,21 @@ import { useAuth } from '../../contexts/AuthContext';
 import './Navbar.css';
 
 const Navbar = () => {
-  const { user, logout, isAuthenticated } = useAuth();
+  const { user, logout, isAuthenticated, isAdmin } = useAuth();
   const navigate = useNavigate();
 
   const handleLogout = async () => {
     await logout();
     navigate('/login');
+  };
+
+  const getRoleName = (role) => {
+    const roles = {
+      admin: 'Администратор',
+      seller: 'Продавец',
+      user: 'Пользователь'
+    };
+    return roles[role] || role;
   };
 
   return (
@@ -26,11 +35,20 @@ const Navbar = () => {
             </Link>
           </li>
           
+          {isAuthenticated() && isAdmin() && (
+            <li className="nav-item">
+              <Link to="/users" className="nav-link">
+                Пользователи
+              </Link>
+            </li>
+          )}
+          
           {isAuthenticated() ? (
             <>
               <li className="nav-item">
                 <span className="nav-user">
                   {user?.first_name} {user?.last_name}
+                  <span className="nav-user-role">({getRoleName(user?.role)})</span>
                 </span>
               </li>
               <li className="nav-item">

@@ -8,7 +8,7 @@
   position: sticky;
   top: 0;
   z-index: 999;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
   border-bottom: 1px solid #334155;
 }
 
@@ -26,7 +26,6 @@
   text-decoration: none;
   font-size: 1.8rem;
   font-weight: bold;
-  cursor: pointer;
   background: linear-gradient(135deg, #34d399, #60a5fa);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -67,6 +66,15 @@
   border-radius: 6px;
   font-weight: 500;
   border: 1px solid #475569;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-user-role {
+  color: #94a3b8;
+  font-size: 0.8rem;
+  font-weight: normal;
 }
 
 .nav-button {
@@ -79,11 +87,9 @@
   font-size: 1rem;
   font-weight: 500;
   transition: all 0.3s;
-  box-shadow: 0 4px 6px -1px rgba(239, 68, 68, 0.2);
 }
 
 .nav-button:hover {
   background: linear-gradient(135deg, #dc2626, #b91c1c);
   transform: translateY(-2px);
-  box-shadow: 0 6px 8px -1px rgba(239, 68, 68, 0.3);
 }

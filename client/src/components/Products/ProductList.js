@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../../contexts/AuthContext';
 import apiClient from '../../services/api';
 import ProductItem from './ProductItem';
 import './Products.css';
@@ -8,6 +9,7 @@ const ProductList = () => {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const { isSeller, isAdmin } = useAuth();
 
   useEffect(() => {
     fetchProducts();
@@ -46,9 +48,11 @@ const ProductList = () => {
     <div className="products-container">
       <div className="products-header">
         <h2>Список товаров</h2>
-        <Link to="/products/new" className="btn btn-primary">
-          Создать товар
-        </Link>
+        {(isSeller() || isAdmin()) && (
+          <Link to="/products/new" className="btn btn-primary">
+            Создать товар
+          </Link>
+        )}
       </div>
 
       {products.length === 0 ? (
@@ -60,6 +64,8 @@ const ProductList = () => {
               key={product.id} 
               product={product} 
               onDelete={handleDelete}
+              canDelete={isAdmin()}
+              canEdit={isSeller() || isAdmin()}
             />
           ))}
         </div>

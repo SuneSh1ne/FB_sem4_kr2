@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import './Products.css';
 
-const ProductItem = ({ product, onDelete }) => {
+const ProductItem = ({ product, onDelete, canDelete, canEdit }) => {
   return (
     <div className="product-card">
       <div className="product-content">
@@ -16,15 +16,21 @@ const ProductItem = ({ product, onDelete }) => {
         <Link to={`/products/${product.id}`} className="btn btn-info">
           Просмотр
         </Link>
-        <Link to={`/products/edit/${product.id}`} className="btn btn-warning">
-          Редактировать
-        </Link>
-        <button 
-          onClick={() => onDelete(product.id)} 
-          className="btn btn-danger"
-        >
-          Удалить
-        </button>
+        
+        {canEdit && (
+          <Link to={`/products/edit/${product.id}`} className="btn btn-warning">
+            Редактировать
+          </Link>
+        )}
+        
+        {canDelete && (
+          <button 
+            onClick={() => onDelete(product.id)} 
+            className="btn btn-danger"
+          >
+            Удалить
+          </button>
+        )}
       </div>
     </div>
   );

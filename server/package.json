@@ -1,7 +1,7 @@
 {
-  "name": "jwt-refresh-tokens-api",
+  "name": "rbac-api",
   "version": "1.0.0",
-  "description": "API с JWT аутентификацией и refresh токенами",
+  "description": "API с RBAC",
   "main": "app.js",
   "scripts": {
     "start": "node app.js",

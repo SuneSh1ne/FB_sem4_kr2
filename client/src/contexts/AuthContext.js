@@ -15,6 +15,16 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  const hasRole = (roles) => {
+    if (!user) return false;
+    if (typeof roles === 'string') return user.role === roles;
+    return roles.includes(user.role);
+  };
+
+  const isAdmin = () => user?.role === 'admin';
+  const isSeller = () => user?.role === 'seller' || user?.role === 'admin';
+  const isUser = () => user?.role === 'user' || user?.role === 'seller' || user?.role === 'admin';
+
   useEffect(() => {
     const initAuth = async () => {
       try {
@@ -72,7 +82,11 @@ export const AuthProvider = ({ children }) => {
     login,
     register,
     logout,
-    isAuthenticated
+    isAuthenticated,
+    hasRole,
+    isAdmin,
+    isSeller,
+    isUser
   };
 
   return (
