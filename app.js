@@ -17,15 +17,15 @@ app.use(express.json());
 
 const users = [];
 const products = [];
-const refreshTokens = [];
+const refreshTokens = new Set();
 
 const swaggerOptions = {
   definition: {
     openapi: '3.0.0',
     info: {
-      title: 'API с JWT аутентификацией',
+      title: 'API с JWT аутентификацией и refresh токенами',
       version: '1.0.0',
-      description: 'Практическое задание по JWT токенам',
+      description: 'Практическое задание по refresh токенам',
     },
     servers: [
       {
@@ -80,19 +80,14 @@ function generateAccessToken(user) {
 }
 
 function generateRefreshToken(user) {
-  const refreshToken = jwt.sign(
-    { sub: user.id },
+  return jwt.sign(
+    { 
+      sub: user.id,
+      jti: nanoid() 
+    },
     JWT_REFRESH_SECRET,
     { expiresIn: REFRESH_EXPIRES_IN }
   );
-  
-  refreshTokens.push({
-    token: refreshToken,
-    userId: user.id,
-    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-  });
-  
-  return refreshToken;
 }
 
 function authMiddleware(req, res, next) {
@@ -160,13 +155,30 @@ function authMiddleware(req, res, next) {
  *           type: number
  *     AuthResponse:
  *       type: object
+ *       required:
+ *         - accessToken
+ *         - refreshToken
  *       properties:
  *         accessToken:
  *           type: string
+ *           description: JWT токен доступа (короткоживущий)
  *         refreshToken:
  *           type: string
+ *           description: JWT токен обновления (длинноживущий)
  *         user:
  *           $ref: '#/components/schemas/User'
+ *     RefreshResponse:
+ *       type: object
+ *       required:
+ *         - accessToken
+ *         - refreshToken
+ *       properties:
+ *         accessToken:
+ *           type: string
+ *           description: Новый JWT токен доступа
+ *         refreshToken:
+ *           type: string
+ *           description: Новый JWT токен обновления (ротация)
  */
 
 /**
@@ -212,6 +224,11 @@ app.post('/api/auth/register', async (req, res) => {
     return res.status(400).json({ error: 'Все поля обязательны' });
   }
 
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(email)) {
+    return res.status(400).json({ error: 'Неверный формат email' });
+  }
+
   if (findUserByEmail(email)) {
     return res.status(400).json({ error: 'Пользователь с таким email уже существует' });
   }
@@ -223,6 +240,7 @@ app.post('/api/auth/register', async (req, res) => {
     first_name,
     last_name,
     hashedPassword,
+    createdAt: new Date().toISOString(),
   };
 
   users.push(newUser);
@@ -285,6 +303,8 @@ app.post('/api/auth/login', async (req, res) => {
   const accessToken = generateAccessToken(user);
   const refreshToken = generateRefreshToken(user);
 
+  refreshTokens.add(refreshToken);
+
   const { hashedPassword: _, ...userWithoutPassword } = user;
 
   res.status(200).json({
@@ -298,7 +318,79 @@ app.post('/api/auth/login', async (req, res) => {
  * @swagger
  * /api/auth/refresh:
  *   post:
- *     summary: Обновление access токена
+ *     summary: Обновление пары токенов по refresh токену
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - refreshToken
+ *             properties:
+ *               refreshToken:
+ *                 type: string
+ *                 description: Действительный refresh токен
+ *                 example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+ *     responses:
+ *       200:
+ *         description: Новая пара токенов
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/RefreshResponse'
+ *       400:
+ *         description: Отсутствует refresh токен
+ *       401:
+ *         description: Невалидный или истекший refresh токен
+ */
+app.post('/api/auth/refresh', (req, res) => {
+  const { refreshToken } = req.body;
+
+  if (!refreshToken) {
+    return res.status(400).json({ error: 'refreshToken обязателен' });
+  }
+
+  if (!refreshTokens.has(refreshToken)) {
+    return res.status(401).json({ error: 'Невалидный refresh токен' });
+  }
+
+  try {
+    const payload = jwt.verify(refreshToken, JWT_REFRESH_SECRET);
+    
+    const user = findUserById(payload.sub);
+    if (!user) {
+      refreshTokens.delete(refreshToken);
+      return res.status(401).json({ error: 'Пользователь не найден' });
+    }
+
+    refreshTokens.delete(refreshToken);
+    
+    const newAccessToken = generateAccessToken(user);
+    const newRefreshToken = generateRefreshToken(user);
+
+    refreshTokens.add(newRefreshToken);
+
+    res.status(200).json({
+      accessToken: newAccessToken,
+      refreshToken: newRefreshToken
+    });
+  } catch (err) {
+    refreshTokens.delete(refreshToken);
+    
+    if (err.name === 'TokenExpiredError') {
+      return res.status(401).json({ error: 'Refresh токен истек' });
+    }
+    return res.status(401).json({ error: 'Невалидный refresh токен' });
+  }
+});
+
+/**
+ * @swagger
+ * /api/auth/logout:
+ *   post:
+ *     summary: Выход из системы
  *     tags: [Auth]
  *     requestBody:
  *       required: true
@@ -313,66 +405,18 @@ app.post('/api/auth/login', async (req, res) => {
  *                 type: string
  *     responses:
  *       200:
- *         description: Новые токены
- *       401:
- *         description: Невалидный refresh токен
+ *         description: Успешный выход
+ *       400:
+ *         description: Отсутствует refresh токен
  */
-app.post('/api/auth/refresh', (req, res) => {
+app.post('/api/auth/logout', (req, res) => {
   const { refreshToken } = req.body;
 
   if (!refreshToken) {
-    return res.status(401).json({ error: 'Refresh токен обязателен' });
+    return res.status(400).json({ error: 'refreshToken обязателен' });
   }
 
-  const storedToken = refreshTokens.find(rt => rt.token === refreshToken);
-  if (!storedToken) {
-    return res.status(401).json({ error: 'Refresh токен не найден' });
-  }
-
-  if (new Date() > storedToken.expiresAt) {
-    const index = refreshTokens.findIndex(rt => rt.token === refreshToken);
-    refreshTokens.splice(index, 1);
-    return res.status(401).json({ error: 'Refresh токен истек' });
-  }
-
-  try {
-    const payload = jwt.verify(refreshToken, JWT_REFRESH_SECRET);
-    const user = findUserById(payload.sub);
-    
-    if (!user) {
-      return res.status(401).json({ error: 'Пользователь не найден' });
-    }
-
-    const newAccessToken = generateAccessToken(user);
-    const newRefreshToken = generateRefreshToken(user);
-
-    const index = refreshTokens.findIndex(rt => rt.token === refreshToken);
-    refreshTokens.splice(index, 1);
-
-    res.status(200).json({
-      accessToken: newAccessToken,
-      refreshToken: newRefreshToken
-    });
-  } catch (err) {
-    return res.status(401).json({ error: 'Невалидный refresh токен' });
-  }
-});
-
-/**
- * @swagger
- * /api/auth/logout:
- *   post:
- *     summary: Выход из системы
- *     tags: [Auth]
- *     security:
- *       - bearerAuth: []
- *     responses:
- *       200:
- *         description: Успешный выход
- */
-app.post('/api/auth/logout', authMiddleware, (req, res) => {
-  const authHeader = req.headers.authorization;
-  const token = authHeader.split(' ')[1];
+  refreshTokens.delete(refreshToken);
   
   res.status(200).json({ message: 'Выход выполнен успешно' });
 });
@@ -422,7 +466,25 @@ app.get('/api/auth/me', authMiddleware, (req, res) => {
  *       content:
  *         application/json:
  *           schema:
- *             $ref: '#/components/schemas/Product'
+ *             type: object
+ *             required:
+ *               - title
+ *               - category
+ *               - description
+ *               - price
+ *             properties:
+ *               title:
+ *                 type: string
+ *                 example: Ноутбук
+ *               category:
+ *                 type: string
+ *                 example: Электроника
+ *               description:
+ *                 type: string
+ *                 example: Игровой ноутбук с RTX 3060
+ *               price:
+ *                 type: number
+ *                 example: 1500
  *     responses:
  *       201:
  *         description: Товар создан
@@ -438,6 +500,10 @@ app.post('/api/products', authMiddleware, (req, res) => {
     return res.status(400).json({ error: 'Все поля обязательны' });
   }
 
+  if (typeof price !== 'number' || price <= 0) {
+    return res.status(400).json({ error: 'Цена должна быть положительным числом' });
+  }
+
   const newProduct = {
     id: nanoid(),
     title,
@@ -445,6 +511,7 @@ app.post('/api/products', authMiddleware, (req, res) => {
     description,
     price: Number(price),
     createdBy: req.user.sub,
+    createdAt: new Date().toISOString(),
   };
 
   products.push(newProduct);
@@ -460,6 +527,12 @@ app.post('/api/products', authMiddleware, (req, res) => {
  *     responses:
  *       200:
  *         description: Список товаров
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: array
+ *               items:
+ *                 $ref: '#/components/schemas/Product'
  */
 app.get('/api/products', (req, res) => {
   const publicProducts = products.map(({ createdBy, ...product }) => product);
@@ -552,8 +625,14 @@ app.put('/api/products/:id', authMiddleware, (req, res) => {
   if (title) product.title = title;
   if (category) product.category = category;
   if (description) product.description = description;
-  if (price !== undefined) product.price = Number(price);
+  if (price !== undefined) {
+    if (typeof price !== 'number' || price <= 0) {
+      return res.status(400).json({ error: 'Цена должна быть положительным числом' });
+    }
+    product.price = Number(price);
+  }
 
+  product.updatedAt = new Date().toISOString();
   res.status(200).json(product);
 });
 
@@ -595,7 +674,22 @@ app.delete('/api/products/:id', authMiddleware, (req, res) => {
   res.status(204).send();
 });
 
+function cleanupExpiredRefreshTokens() {
+  for (const token of refreshTokens) {
+    try {
+      jwt.verify(token, JWT_REFRESH_SECRET);
+    } catch (err) {
+      refreshTokens.delete(token);
+    }
+  }
+  console.log('Очистка истекших refresh токенов завершена');
+}
+
+setInterval(cleanupExpiredRefreshTokens, 24 * 60 * 60 * 1000);
+
 app.listen(port, () => {
   console.log(`Сервер запущен на http://localhost:${port}`);
   console.log(`Swagger UI доступен по адресу http://localhost:${port}/api-docs`);
+  console.log(`Access токен живет: ${ACCESS_EXPIRES_IN}`);
+  console.log(`Refresh токен живет: ${REFRESH_EXPIRES_IN}`);
 });
